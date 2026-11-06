@@ -1,6 +1,21 @@
 """Small, consistent line icons drawn at high DPI; no external icon runtime."""
+from functools import lru_cache
+from pathlib import Path
+
 from PySide6.QtCore import Qt, QRectF, QPointF
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+
+APP_ICON_PATH = Path(__file__).resolve().parent / "assets" / "app.ico"
+
+
+@lru_cache(maxsize=1)
+def app_icon() -> QIcon:
+    """Product icon for the window, taskbar button and tray.
+
+    The artwork is rendered by ``tools/make_app_icon.py`` and shipped as package
+    data, so one file feeds both the exe resource and the running process.
+    """
+    return QIcon(str(APP_ICON_PATH)) if APP_ICON_PATH.is_file() else QIcon()
 
 
 def icon(kind: str, color: str = "#526b8b") -> QIcon:

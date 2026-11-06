@@ -56,7 +56,7 @@ from .native_backend_state import (
     primary_status,
 )
 from .npcap_backend import npcap_detected
-from .product import PRODUCT_NAME, PRODUCT_VERSION
+from .product import INTERNAL_NAME, PRODUCT_NAME, PRODUCT_VERSION
 from .scheduler import (
     install_with_elevation,
     installed_task_names,
@@ -66,6 +66,7 @@ from .scheduler import (
     validate_login_with_elevation,
 )
 from .status import read as read_status
+from .ui_icons import app_icon
 
 
 NPCAP_DOWNLOAD_URL = "https://npcap.com/dist/npcap-1.90.exe"
@@ -172,6 +173,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(PRODUCT_NAME)
+        self.setWindowIcon(app_icon())
         self.product_version = PRODUCT_VERSION
         self._settings_dirty = False
         self.resize(1040, 760)
@@ -601,7 +603,9 @@ class MainWindow(QMainWindow):
         rebuild(self)
 
         self.tray = QSystemTrayIcon(self)
-        self.tray.setIcon(self.style().standardIcon(QStyle.SP_ComputerIcon))
+        product_icon = app_icon()
+        self.tray.setIcon(product_icon if not product_icon.isNull()
+                          else self.style().standardIcon(QStyle.SP_ComputerIcon))
         menu = QMenu(self)
         show_action = QAction("显示主界面", self)
         show_action.triggered.connect(self.showNormal)
@@ -1795,10 +1799,22 @@ class MainWindow(QMainWindow):
         self.close()
 
 
+def _apply_windows_app_identity() -> None:
+    """Let Windows use the embedded exe icon and group our own taskbar button."""
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(f"{INTERNAL_NAME}.App")
+    except (AttributeError, OSError):
+        pass
+
+
 def run_gui() -> None:
+    _apply_windows_app_identity()
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName(PRODUCT_NAME)
     app.setApplicationVersion(PRODUCT_VERSION)
+    app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)
     window = MainWindow()
     window.show()

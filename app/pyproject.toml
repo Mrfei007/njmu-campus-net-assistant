@@ -21,4 +21,4 @@ where = ["src"]
 version = {attr = "campus_net_assistant.version.VERSION"}
 
 [tool.setuptools.package-data]
-campus_net_assistant = ["native/bin/RawetherBridge.exe"]
+campus_net_assistant = ["native/bin/RawetherBridge.exe", "assets/app.ico", "assets/app.png"]
