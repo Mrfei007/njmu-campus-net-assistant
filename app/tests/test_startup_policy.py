@@ -65,6 +65,7 @@ class IndependentStartupTests(unittest.TestCase):
                 current = config.AppConfig(connection_mode=mode, auto_connect_on_startup=True,
                                            ruijie_native_auto_enabled=True)
                 stack.enter_context(patch.object(controller, "acquire_monitor_lock", return_value=nullcontext(True)))
+                stack.enter_context(patch.object(controller, "_workstation_wifi_online", return_value=False))
                 stack.enter_context(patch.object(controller, "_monitor_probe", return_value=(False, "all-connectivity-probes-failed", 2)))
                 stack.enter_context(patch.object(controller, "_online_detail", side_effect=AssertionError("must not enter passive path")))
                 for name in ("prune", "event", "write_status", "append_connectivity_event", "_ensure_uu"):

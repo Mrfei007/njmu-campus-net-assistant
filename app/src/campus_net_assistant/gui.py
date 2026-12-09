@@ -65,6 +65,9 @@ from .scheduler import (
     remove_all_tasks_with_elevation,
     validate_login_with_elevation,
 )
+from .single_instance import (acquire_gui_instance, activate_existing_window,
+                              is_windows_message_event, message_id_of,
+                              show_request_message)
 from .status import read as read_status
 from .ui_icons import app_icon
 
@@ -800,6 +803,11 @@ class MainWindow(QMainWindow):
                 self.native_verify_hint.setText("正在检查并验证…")
                 self.native_verify_hint.setVisible(workstation)
             return
+        # Wi-Fi 提供了互联网连接，但不代表工位有线网已经认证。
+        wifi_standby = status.get("stage") == "workstation-wifi-online"
+        self.manual_card.setVisible(not wifi_standby)
+        if wifi_standby:
+            return
         badge = self.status_badge.text()
         online = status.get("current_online") is True or badge == "已联网"
         offline = status.get("current_online") is False or badge == "未联网"
@@ -853,6 +861,8 @@ class MainWindow(QMainWindow):
         policy = str(status.get("monitor_policy") or "").lower()
         if stage in {"authentication-paused", "portal-allowlist-blocked"}:
             text = "监测：认证提交已暂停"
+        elif policy == "wifi-standby":
+            text = "监测：Wi-Fi 已联网，工位有线低频待机"
         elif policy == "passive" or stage == "monitor-passive-waiting":
             text = "监测：等待首次联网"
         elif policy == "active" or stage == "online":
@@ -1785,6 +1795,26 @@ class MainWindow(QMainWindow):
         except OSError:
             QMessageBox.information(self, "日志目录", str(APP_DIR / "logs"))
 
+    def nativeEvent(self, event_type, message):
+        """把再次双击快捷方式变成"显示已有窗口"，而不是新开一个界面。
+
+        后启动的进程不会创建界面，只向本窗口投递 ``show_request_message()``
+        注册的专有消息（见 ``single_instance`` 模块）；由本进程自己调用
+        ``showNormal()``，托盘隐藏的窗口也能恢复。
+        """
+        try:
+            if sys.platform == "win32" and is_windows_message_event(event_type):
+                expected = show_request_message()
+                if expected and message_id_of(message) == expected:
+                    self.showNormal()
+                    self.raise_()
+                    self.activateWindow()
+                    return True, 0
+        except Exception:
+            # 原生事件里抛出异常会让整套界面直接崩掉，宁可放过这一条消息。
+            pass
+        return super().nativeEvent(event_type, message)
+
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._allow_close:
             self.tray.hide()
@@ -1810,15 +1840,34 @@ def _apply_windows_app_identity() -> None:
 
 
 def run_gui() -> None:
+    """打开主界面；已有界面在运行时就把它带到前台。
+
+    双击只会留下一个界面进程：后启动的进程在这里直接退出，不再创建
+    QApplication、托盘图标和 1.5 秒刷新定时器。
+    """
+    lock = acquire_gui_instance()
+    if lock is None:
+        # 已有实例正在运行。前一个进程可能刚好还在建窗口，所以这里给的等待
+        # 预算比单次探测长一些：宁可多等两秒，也不要"双击了却什么都没发生"。
+        reused = activate_existing_window()
+        if not reused:
+            reused = activate_existing_window(attempts=40, interval=0.1)
+        event("gui-reuse-existing-instance", True,
+              "程序已在运行，已把已有窗口显示到前台" if reused
+              else "程序已在运行，但没有找到可显示的窗口，本次双击未重复启动界面")
+        return
     _apply_windows_app_identity()
-    app = QApplication.instance() or QApplication(sys.argv)
-    app.setApplicationName(PRODUCT_NAME)
-    app.setApplicationVersion(PRODUCT_VERSION)
-    app.setWindowIcon(app_icon())
-    app.setQuitOnLastWindowClosed(False)
-    window = MainWindow()
-    window.show()
-    app.exec()
+    try:
+        app = QApplication.instance() or QApplication(sys.argv)
+        app.setApplicationName(PRODUCT_NAME)
+        app.setApplicationVersion(PRODUCT_VERSION)
+        app.setWindowIcon(app_icon())
+        app.setQuitOnLastWindowClosed(False)
+        window = MainWindow()
+        window.show()
+        app.exec()
+    finally:
+        lock.release()
 
 
 def smoke_check_gui_runtime() -> bool:

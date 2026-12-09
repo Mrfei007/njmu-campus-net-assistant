@@ -8,6 +8,7 @@ import re
 import subprocess
 import time
 import uuid
+from collections.abc import Iterator
 from ctypes import wintypes
 from dataclasses import dataclass
 
@@ -595,6 +596,15 @@ def ssid_visible(interface: str, ssid: str) -> tuple[bool | None, str]:
     if not resolved:
         return None, "wireless-interface-not-found"
     return _ssid_visible_on_interface(resolved, ssid)
+
+
+def connected_wlans() -> Iterator[WlanInfo]:
+    """Inspect associated adapters without enabling Wi-Fi, scanning or switching networks."""
+    for name, ssid in _netsh_interfaces():
+        if ssid:
+            info = get_wlan(name)
+            if info and info.ssid:
+                yield info
 
 
 def get_wlan(interface: str = "auto", target_ssid: str = "") -> WlanInfo | None:

@@ -26,7 +26,7 @@ from .edge import (
     logout_current_session,
     logout_dorm_ethernet_session,
 )
-from .ethernet import EthernetInfo, get_ethernet, get_linked_physical_ethernet
+from .ethernet import EthernetInfo, detect_linked_physical_ethernet, get_ethernet, get_linked_physical_ethernet
 from .keepalive_status import STATUS_PATH as KEEPALIVE_STATUS_PATH
 from .keepalive_status import read_health as read_keepalive_health
 from .keepalive_status import session_mutex_held
@@ -62,6 +62,7 @@ from .wlan import (
     WlanEnableResult,
     WlanInfo,
     connect_wlan,
+    connected_wlans,
     ensure_wlan_enabled,
     get_wlan,
     resolve_wlan_interface,
@@ -88,6 +89,7 @@ KEEPALIVE_WATCHDOG_UNKNOWN_REASONS = {
 KEEPALIVE_ABSENT_OBSERVATIONS_REQUIRED = 2
 # "无法判定"只告警不重建，限频一条/小时。
 KEEPALIVE_UNKNOWN_WARN_SECONDS = 60 * 60
+WORKSTATION_WIFI_STANDBY_SECONDS = 5 * 60
 # 1.6.1：桥自己报告 link-down 后，把探测节奏从常规间隔缩短，尽快发现真的断网；
 # 但联网恢复仍要等"物理链路就绪"，断链期间不反复认证。
 LINK_DOWN_FAST_PROBE_SECONDS = 15
@@ -237,6 +239,27 @@ def _connectivity_detail(config: AppConfig, interface_ip: str) -> tuple[bool, st
 
 def _connectivity_online(config: AppConfig, interface_ip: str) -> bool:
     return _connectivity_detail(config, interface_ip)[0]
+
+
+def _workstation_wifi_online(config: AppConfig) -> bool:
+    """An alternative Internet connection for Monitor, never proof of campus authentication."""
+    if config.connection_mode != CONNECTION_MODE_WORKSTATION_RUIJIE:
+        return False
+    try:
+        detect_linked_physical_ethernet()
+    except RuntimeError as error:
+        if str(error) != "physical-ethernet-link-not-found":
+            return False
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    else:
+        # Even a cable without DHCP must continue down the wired path.
+        return False
+    return any(
+        wlan.ssid and wlan.ssid != config.portal.ssid and wlan.ip
+        and _connectivity_online(config, wlan.ip)
+        for wlan in connected_wlans()
+    )
 
 
 def _online_detail(config: AppConfig) -> tuple[bool, str]:
@@ -2177,7 +2200,7 @@ def _record_wake_success(config: AppConfig, already_online: bool) -> None:
     )
 
 
-def _process_wake_request(config: AppConfig, request: dict) -> bool:
+def _process_wake_request(config: AppConfig, request: dict, *, wifi_standby: bool = False) -> bool:
     request_id = str(request.get("id") or "")
     if not request_id or not mark_wake_request_running(request_id):
         return False
@@ -2189,13 +2212,17 @@ def _process_wake_request(config: AppConfig, request: dict) -> bool:
         wake_request_source=request.get("source"),
     )
     write_status("wake-recovery-started", None, "已唤醒，后台监测正在统一处理联网确认")
-    already_online = _online(config)
+    already_online = wifi_standby or _online(config)
     ok = already_online or bool(_recover(config, 0, "Wake"))
     if ok:
-        _record_wake_success(config, already_online)
+        if wifi_standby:
+            # Wake only needs Internet. Do not create a wired authentication baseline.
+            message = "唤醒后已通过其他 Wi-Fi 联网，未发起工位有线认证"
+        else:
+            _record_wake_success(config, already_online)
+            message = "唤醒后已在线，未重复提交登录" if already_online else "唤醒后认证及真实联网探测成功"
+            write_status("wake-recovery-succeeded", True, message)
         _ensure_uu(config)
-        message = "唤醒后已在线，未重复提交登录" if already_online else "唤醒后认证及真实联网探测成功"
-        write_status("wake-recovery-succeeded", True, message)
     else:
         message = "唤醒后的统一联网流程未通过真实联网探测，后台监测将按策略继续重试"
         write_status("wake-recovery-failed", False, message)
@@ -2381,7 +2408,8 @@ def _monitor_locked(config: AppConfig, once: bool, awake: SystemAwakeLease) -> N
                 monitor_suppressed_until=suppressed_until,
             )
             logged_suppression_until = ""
-        if not once and not prepare_workstation_startup(config, state, _online_detail):
+        wifi_standby = _workstation_wifi_online(config)
+        if not once and not wifi_standby and not prepare_workstation_startup(config, state, _online_detail):
             failures = 0
             recovery_attempts = 0
             wait_for_monitor_signal(5)
@@ -2401,7 +2429,7 @@ def _monitor_locked(config: AppConfig, once: bool, awake: SystemAwakeLease) -> N
                 if not bool(state.get("armed")) or not state.get("wake_keep_awake"):
                     state = arm_monitor(config, "wake-request")
                 awake.set_required(True)
-                wake_ok = _process_wake_request(config, wake_request)
+                wake_ok = _process_wake_request(config, wake_request, wifi_standby=wifi_standby)
                 failures = 0
                 recovery_attempts = 0
                 next_wifi_recovery_at = 0.0
@@ -2409,6 +2437,22 @@ def _monitor_locked(config: AppConfig, once: bool, awake: SystemAwakeLease) -> N
                 if not wake_ok:
                     wait_for_monitor_signal(config.recovery_retry_seconds)
                     continue
+        if wifi_standby:
+            # Leave the campus monitor's armed/passive policy untouched; Wi-Fi is
+            # not first-campus-online and must not start the wired watchdog.
+            failures = recovery_attempts = 0
+            previous_workstation_route = None
+            link_down_episode = link_down_defer_logged = False
+            write_status(
+                "workstation-wifi-online", True,
+                "已通过其他 Wi-Fi 联网；工位网线未连接，有线监测待机，每 5 分钟复查一次",
+                current_online=True, connection_mode=config.connection_mode,
+                monitor_policy="wifi-standby", retry_after_seconds=WORKSTATION_WIFI_STANDBY_SECONDS,
+            )
+            if once:
+                return
+            wait_for_monitor_signal(WORKSTATION_WIFI_STANDBY_SECONDS)
+            continue
         if not bool(state.get("armed")):
             online, probe_source = _online_detail(config)
             if online:

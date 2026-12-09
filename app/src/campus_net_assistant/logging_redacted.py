@@ -48,7 +48,6 @@ def prune() -> None:
 
 
 def event(stage: str, success: bool | None, message: str = "", **fields: object) -> None:
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
     record = {
         "time": datetime.now().astimezone().isoformat(timespec="seconds"),
         "stage": stage,
@@ -57,8 +56,13 @@ def event(stage: str, success: bool | None, message: str = "", **fields: object)
         **_safe(fields),
     }
     path = LOG_DIR / f"run-{datetime.now().date().isoformat()}.jsonl"
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError:
+        # 写日志只是旁证：磁盘满、杀毒软件占用、目录权限异常都不该让程序崩掉。
+        pass
 
 
 def append_connectivity_event(event_name: str, **fields: object) -> None:

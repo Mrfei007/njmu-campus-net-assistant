@@ -68,6 +68,7 @@ class WakeLifecycleTests(unittest.TestCase):
             "load_config": {"return_value": self.config},
             "load_monitor_state": {"return_value": self.state},
             "_in_monitor_window": {"return_value": True},
+            "_workstation_wifi_online": {"return_value": False},
             "open_wake_request": {"return_value": None},
             "create_fallback_request_if_due": {"return_value": None},
             "_monitor_probe": {"return_value": (True, "microsoft-connect-test", 1)},
@@ -90,7 +91,8 @@ class WakeLifecycleTests(unittest.TestCase):
                 self._prepare_monitor(AppConfig(wake_enabled=True, connection_mode=mode))
                 self.mocks["open_wake_request"].return_value = {"id": "wake-1"}
 
-                def recover(*_args):
+                def recover(*_args, wifi_standby):
+                    self.assertFalse(wifi_standby)
                     self.api.assert_called_once_with(0x80000001)
                     return True
 
@@ -109,7 +111,8 @@ class WakeLifecycleTests(unittest.TestCase):
         self._prepare_monitor(state={"armed": True, "source": "configuration"})
         self.mocks["open_wake_request"].return_value = {"id": "wake-2"}
 
-        def failed_recovery(*_args):
+        def failed_recovery(*_args, wifi_standby):
+            self.assertFalse(wifi_standby)
             self.api.assert_called_once_with(0x80000001)
             return False
 

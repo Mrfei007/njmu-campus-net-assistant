@@ -3683,7 +3683,7 @@ Configuration for interface "以太网 2"
             patch("campus_net_assistant.controller.write_status") as write_status,
         ):
             monitor(config, once=True)
-        active_probe.assert_called_once_with(config)
+        active_probe.assert_called_once_with(config, allow_link_down_shortcut=False)
         first_online_events = [
             call for call in append_event.call_args_list
             if call.args and call.args[0] == "first-campus-online-confirmed"
@@ -3720,9 +3720,12 @@ Configuration for interface "以太网 2"
             patch("campus_net_assistant.controller.event"),
             patch("campus_net_assistant.controller.write_status") as write_status,
             patch(
-                "campus_net_assistant.controller.wait_for_monitor_signal",
+                "campus_net_assistant.controller._wait_for_next_probe",
                 side_effect=RuntimeError("stop-after-first-loop"),
             ) as sleep,
+            patch("campus_net_assistant.controller.open_wake_request", return_value=None),
+            patch("campus_net_assistant.controller.create_fallback_request_if_due", return_value=None),
+            patch("campus_net_assistant.controller.wake_priority_delay_seconds", return_value=0),
         ):
             with self.assertRaisesRegex(RuntimeError, "stop-after-first-loop"):
                 monitor(config)
@@ -4049,6 +4052,8 @@ Configuration for interface "以太网 2"
             def _manual_action_is_running(self) -> bool:
                 return MainWindow._manual_action_is_running(self)
 
+            _start_logout_action = MainWindow._start_logout_action
+
             def _prepare_manual_validation(self) -> bool:
                 return True
 
@@ -4062,6 +4067,8 @@ Configuration for interface "以太网 2"
         with (
             patch("campus_net_assistant.gui.QThread", FakeThread),
             patch("campus_net_assistant.gui.LoginWorker", FakeWorker),
+            patch("campus_net_assistant.gui.load_config", return_value=window.config),
+            patch("campus_net_assistant.controller.detect_active_connection", return_value={}),
             patch("campus_net_assistant.gui.QMessageBox.question", return_value=QMessageBox.Yes),
         ):
             MainWindow._run_manual_action(window, "logout")

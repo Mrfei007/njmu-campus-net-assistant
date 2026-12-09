@@ -116,6 +116,28 @@ class TabMigrationTests(TestCase):
         self.assertFalse(self.w.login_validate_button.isVisible())
         self.assertIn("当前已联网", self.w.native_verify_hint.text())
 
+    def test_workstation_wifi_standby_hides_actions_until_wired_status_returns(self):
+        self.config.connection_mode = "workstation_ruijie"
+        self.w.connection_mode.setCurrentIndex(
+            self.w.connection_mode.findData(self.config.connection_mode))
+        self.status.update(stage="workstation-wifi-online", success=True, current_online=True,
+                           connection_mode=self.config.connection_mode, monitor_policy="wifi-standby")
+        self.w.refresh()
+        self.assertEqual(self.w.status_badge.text(), "已联网")
+        self.assertIn("Wi-Fi", self.w.monitor_label.text())
+        self.assertIn("低频待机", self.w.monitor_label.text())
+        for widget in (self.w.reauthenticate_button, self.w.login_validate_button,
+                       self.w.native_verify_button, self.w.native_verify_hint):
+            self.assertFalse(widget.isVisible())
+
+        self.status.update(stage="offline", success=False, current_online=False, monitor_policy="active")
+        self.w.refresh()
+        self.assertEqual(self.w.status_badge.text(), "未联网")
+        self.assertIn("主动监测", self.w.monitor_label.text())
+        self.assertTrue(self.w.native_verify_button.isVisible())
+        self.assertTrue(self.w.native_verify_hint.isVisible())
+        self.assertFalse(self.w.reauthenticate_button.isVisible())
+
     def test_invalidated_verification_reappears_with_update_reason(self):
         self.w.connection_mode.setCurrentIndex(
             self.w.connection_mode.findData("workstation_ruijie"))

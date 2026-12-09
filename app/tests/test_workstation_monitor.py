@@ -36,6 +36,9 @@ OUTPUTS = [
 
 
 class WorkstationMonitoringTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(controller, "_workstation_wifi_online", return_value=False))
+
     def observation(self, effective=GOOD, bound=GOOD, health=None, network=NETWORK, route=None):
         def probe(ip, *_args):
             return effective if ip is None else bound

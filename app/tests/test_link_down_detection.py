@@ -135,6 +135,7 @@ class MonitorLoopDeferTests(unittest.TestCase):
                 "load_config": config,
                 "load_monitor_state": {"armed": True},
                 "_in_monitor_window": True,
+                "_workstation_wifi_online": False,
                 "_monitor_probe": (False, obs.source, 2),
                 "read_status": {},
                 "suppression_remaining_seconds": 0,
@@ -364,6 +365,7 @@ class LinkRecoveryConfirmationTests(unittest.TestCase):
                 "load_config": config,
                 "load_monitor_state": {"armed": True},
                 "_in_monitor_window": True,
+                "_workstation_wifi_online": False,
                 "read_status": {},
                 "suppression_remaining_seconds": 0,
             }.items():
